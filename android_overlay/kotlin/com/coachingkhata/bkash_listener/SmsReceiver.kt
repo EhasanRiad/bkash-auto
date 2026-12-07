@@ -54,8 +54,10 @@ class SmsReceiver : BroadcastReceiver() {
         val text = body.toString()
         val pending = goAsync()
         Thread {
+            var result = ""
             try {
                 post(from, text, receivedAt, secret)
+                result = "সফল ✓"
             } catch (e: Exception) {
                 // একবার ব্যর্থ হলে ৩ সেকেন্ড পরে আরেকবার চেষ্টা
                 try {
@@ -64,9 +66,26 @@ class SmsReceiver : BroadcastReceiver() {
                 }
                 try {
                     post(from, text, receivedAt, secret)
-                } catch (_: Exception) {
+                    result = "সফল ✓ (২য় চেষ্টায়)"
+                } catch (e2: Exception) {
+                    result = "ব্যর্থ — ${e2.message ?: "নেটওয়ার্ক সমস্যা"}"
                 }
             } finally {
+                // ফলাফলটা অ্যাপের UI-তে দেখানোর জন্য সেভ করে রাখা হয়,
+                // যাতে ব্যবহারকারী বুঝতে পারেন SMS সত্যিই পাঠানো হয়েছে কিনা।
+                try {
+                    val timeFmt = SimpleDateFormat("dd/MM hh:mm a", Locale.US)
+                    val prev = prefs.getString("flutter.listener_count", "0")
+                        ?.toIntOrNull() ?: 0
+                    prefs.edit()
+                        .putString(
+                            "flutter.listener_last",
+                            "${timeFmt.format(Date())} • $from • $result"
+                        )
+                        .putString("flutter.listener_count", "${prev + 1}")
+                        .apply()
+                } catch (_: Exception) {
+                }
                 pending.finish()
             }
         }.start()

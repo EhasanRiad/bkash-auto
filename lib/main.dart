@@ -36,26 +36,43 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final _secret = TextEditingController();
   bool _savingSecret = false;
   bool _testing = false;
   String? _permStatus;
   List<String> _log = [];
+  String _lastForward = '';
+  String _forwardCount = '0';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
   }
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    await p.reload();
     _secret.text = p.getString('listener_secret') ?? '';
     final st = await Permission.sms.status;
     if (!mounted) return;
     setState(() {
       _log = p.getStringList('listener_log') ?? [];
+      _lastForward = p.getString('listener_last') ?? '';
+      _forwardCount = p.getString('listener_count') ?? '0';
       _permStatus = st.isGranted ? 'SMS Permission দেওয়া আছে ✓' : 'SMS Permission দেওয়া হয়নি';
     });
   }
@@ -202,6 +219,31 @@ class _HomePageState extends State<HomePage> {
               'অটো সম্পন্ন করে ক্রেডিট যোগ করে দেয়।',
               style: TextStyle(color: Colors.black54),
             ),
+          ]),
+          _card(title: 'ফরওয়ার্ডের হিসাব', children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('মোট ফরওয়ার্ড চেষ্টা: $_forwardCount বার',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                IconButton(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'রিফ্রেশ',
+                ),
+              ],
+            ),
+            if (_lastForward.isNotEmpty)
+              Text('সর্বশেষ: $_lastForward',
+                  style: const TextStyle(color: Colors.black54))
+            else
+              const Text(
+                'এখনো কোনো বিকাশ SMS ফরওয়ার্ড হয়নি। বিকাশে টাকা এলে '
+                'এখানে সময়সহ ফলাফল দেখাবে — সফল হলে "সফল ✓", সমস্যা হলে '
+                'কারণটা লেখা থাকবে।',
+                style: TextStyle(color: Colors.black54),
+              ),
           ]),
           _card(title: 'Listener সিক্রেট', children: [
             TextField(
