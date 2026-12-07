@@ -1,0 +1,90 @@
+name: Build APK (release)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffold (if android/ is missing)
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.coachingkhata --project-name bkash_listener /tmp/scaffold
+            cp -r /tmp/scaffold/android ./android
+            if [ -f /tmp/scaffold/.metadata ]; then cp /tmp/scaffold/.metadata ./.metadata; fi
+          else
+            echo "android/ already exists in repo, skipping scaffold"
+          fi
+
+      - name: Set app name + permissions
+        run: |
+          # App label shown on the phone: MF bKash Listener
+          sed -i 's/android:label="[^"]*"/android:label="MF bKash Listener"/' android/app/src/main/AndroidManifest.xml
+          grep -o 'android:label="[^"]*"' android/app/src/main/AndroidManifest.xml
+          # Release builds need these permissions in the MAIN manifest
+          # (debug builds inherit some from the debug manifest, release do not).
+          # RECEIVE_SMS lets the native SmsReceiver hear incoming bKash SMS.
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
+            sed -i '/<manifest /a\    <uses-permission android:name="android.permission.INTERNET"/>' "$MANIFEST"
+          fi
+          if ! grep -q 'android.permission.ACCESS_NETWORK_STATE' "$MANIFEST"; then
+            sed -i '/<manifest /a\    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' "$MANIFEST"
+          fi
+          if ! grep -q 'android.permission.RECEIVE_SMS' "$MANIFEST"; then
+            sed -i '/<manifest /a\    <uses-permission android:name="android.permission.RECEIVE_SMS"/>' "$MANIFEST"
+          fi
+          grep 'uses-permission' "$MANIFEST" || true
+
+      - name: Inject SMS receiver + copy native code
+        run: |
+          python3 - << 'PY'
+          import io
+          path = 'android/app/src/main/AndroidManifest.xml'
+          s = io.open(path, encoding='utf-8').read()
+          if '.SmsReceiver' not in s:
+              receiver = (
+                  '        <receiver\n'
+                  '            android:name=".SmsReceiver"\n'
+                  '            android:exported="true">\n'
+                  '            <intent-filter>\n'
+                  '                <action android:name="android.provider.Telephony.SMS_RECEIVED" />\n'
+                  '            </intent-filter>\n'
+                  '        </receiver>\n'
+                  '    '
+              )
+              assert '</application>' in s, 'no </application> in manifest'
+              s = s.replace('</application>', receiver + '</application>', 1)
+              io.open(path, 'w', encoding='utf-8').write(s)
+              print('SmsReceiver injected into manifest')
+          else:
+              print('SmsReceiver already in manifest, skipping')
+          PY
+          mkdir -p android/app/src/main/kotlin/com/coachingkhata/bkash_listener
+          cp -r android_overlay/kotlin/* android/app/src/main/kotlin/
+          ls android/app/src/main/kotlin/com/coachingkhata/bkash_listener/
+
+      - name: Get packages
+        run: flutter pub get
+
+      # Release build for a single ABI (arm64 — virtually all modern phones).
+      # The fresh scaffold signs release builds with the debug key by default,
+      # so the APK stays installable.
+      - name: Build release APK (arm64)
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bkash-listener-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
